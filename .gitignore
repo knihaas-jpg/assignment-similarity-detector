@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+similarity_report.html
+*.sqlite3
+*.db
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
