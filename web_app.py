@@ -79,7 +79,6 @@ def ranked_pairs_csv(data: dict) -> bytes:
 
 
 def render_overview() -> str:
-    formats = ", ".join(sorted(SUPPORTED_EXTENSIONS))
     if HOSTED_DEMO:
         workspace_kicker = "ONLINE SAMPLE DEMO"
         access_notes = (
@@ -205,6 +204,7 @@ def render_page(folder_value: str = "", minimum_words: int = MIN_WORDS_DEFAULT,
           </div>
         </section>"""
 
+    formats = ", ".join(sorted(SUPPORTED_EXTENSIONS))
     if HOSTED_DEMO:
         scan_panel = """
         <section class="scan-panel" aria-label="Hosted demo information">
