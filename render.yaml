@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: assignment-similarity-detector-demo
+    runtime: python
+    plan: free
+    buildCommand: "true"
+    startCommand: "python web_app.py"
+    envVars:
+      - key: ASD_HOSTED_DEMO
+        value: "1"

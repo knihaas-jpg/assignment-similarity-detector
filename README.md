@@ -23,6 +23,12 @@ It opens the ASD overview page in your browser. From there, choose **Open the sc
 
 The overview explains the scan workflow and what the results include. Ranked pairs can be downloaded as CSV after a scan.
 
+## Hosted mentor demo
+
+The `render.yaml` file defines a public Render demo. Hosted mode uses only the fictional files bundled in `sample_submissions/`; it does not accept real submissions or scan a folder on the server. To check your own files, run the local version on a trusted computer.
+
+The free Render service can sleep after 15 minutes without visits. Its first visit after sleeping may take about a minute to load.
+
 ### Command line
 
 ```powershell
@@ -51,12 +57,13 @@ The score is a rough signal. Shared assignment templates, common phrases, quotat
 
 ## Privacy
 
-The tool processes files locally and does not upload submission content. Keep reports private because they may contain student work.
+The local version reads the selected folder on your computer and does not upload submission content. The public hosted demo uses only fictional samples and rejects requests to scan other folders. Do not add real student work to the public repository or publish generated reports.
 
 ## Project files
 
 - `similarity_detector.py` — command-line tool
-- `web_app.py` — local browser interface for a live demo
+- `web_app.py` — local folder scanner and sample-only hosted demo
 - `sample_submissions/` — fictional files used by the one-click demo
 - `PRD.md` — product requirements and scope
 - `CODE_GUIDE.md` — beginner-friendly explanation of how the project works
+- `render.yaml` — free Render web service configuration for the hosted sample demo

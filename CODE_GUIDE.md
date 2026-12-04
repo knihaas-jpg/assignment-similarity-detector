@@ -12,6 +12,8 @@ python web_app.py
 
 The app opens the ASD overview page in your browser. The right side explains the scan steps and what results include. Use **Open the scanner** to enter a folder, or choose **Run sample demo** to compare the fictional example files. From the scanner, use **Overview** to return to the landing page. Stop the app by pressing `Ctrl+C` in PowerShell.
 
+The hosted mentor preview is different: it only runs the included fictional sample. It cannot read a folder on your computer and does not accept real submissions.
+
 You can also run the original command-line version:
 
 ```powershell
@@ -31,11 +33,12 @@ The score is a rough comparison signal. It is not proof of copying, and a person
 
 ## Files in this project
 
-- `web_app.py` — local website, scan form, sample demo, results page, and CSV download.
+- `web_app.py` — local website, sample-only hosted mode, results page, and CSV download.
 - `similarity_detector.py` — reads files, compares pairs, highlights text, and creates the command-line HTML report.
 - `sample_submissions/` — fictional text files used by the sample demo. There are two similar files, one short file, and one empty file.
 - `README.md` — quick setup and usage instructions.
 - `PRD.md` — product goals, requirements, and scope.
+- `render.yaml` — instructions for Render to start the public sample-only preview.
 
 ## Useful places to make changes
 
@@ -56,4 +59,4 @@ The score is a rough comparison signal. It is not proof of copying, and a person
 
 ## Privacy note
 
-The website binds to your own computer (`127.0.0.1`) and does not upload submissions. Keep any downloaded CSV or report private because it may contain student work or file names.
+The local website binds to your own computer (`127.0.0.1`) and does not upload submissions. The hosted preview binds to the web host so mentors can open it, but it only scans the fictional sample files included in the project. Keep any downloaded CSV or report private because it may contain student work or file names.

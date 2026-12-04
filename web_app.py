@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import csv
 import io
+import os
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import combinations
@@ -20,6 +21,7 @@ from similarity_detector import SUPPORTED_EXTENSIONS, compare, read_submissions
 
 ROOT = Path(__file__).resolve().parent
 SAMPLE_FOLDER = ROOT / "sample_submissions"
+HOSTED_DEMO = os.environ.get("ASD_HOSTED_DEMO", "").strip().lower() in {"1", "true", "yes"}
 MIN_WORDS_DEFAULT = 30
 MAX_SAVED_SCANS = 5
 SCAN_RESULTS: OrderedDict[str, dict] = OrderedDict()
@@ -77,6 +79,29 @@ def ranked_pairs_csv(data: dict) -> bytes:
 
 
 def render_overview() -> str:
+    formats = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+    if HOSTED_DEMO:
+        workspace_kicker = "ONLINE SAMPLE DEMO"
+        access_notes = (
+            '<span class="note"><i class="note-dot" aria-hidden="true"></i> Fictional samples only</span>'
+            '<span class="note"><i class="note-dot" aria-hidden="true"></i> No real submissions accepted</span>'
+        )
+        folder_step_text = (
+            "The online preview uses fictional files included with the app. It cannot read folders on your laptop."
+        )
+        privacy_note = (
+            "<strong>Hosted sample demo.</strong> It scans only fictional files and does not accept real submissions."
+        )
+    else:
+        workspace_kicker = "A LOCAL REVIEW WORKSPACE"
+        access_notes = (
+            '<span class="note"><i class="note-dot" aria-hidden="true"></i> Files stay on this computer</span>'
+            '<span class="note"><i class="note-dot" aria-hidden="true"></i> No external upload</span>'
+        )
+        folder_step_text = "Select a folder of supported text submissions. Files stay on this computer."
+        privacy_note = (
+            "<strong>Local-only review.</strong> Student work is not uploaded. A similarity score is a signal to review, not proof of copying or misconduct."
+        )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#e8f0f5"><title>ASD · Assignment Similarity Detector</title>
@@ -92,17 +117,17 @@ a:focus-visible,button:focus-visible{{outline:3px solid #e3a949;outline-offset:3
 </style></head><body><a class="skip-link" href="#how-it-works">Skip to how it works</a>
 <main class="overview"><section class="welcome" aria-labelledby="welcome-title"><div class="welcome-inner">
 <div class="brand"><span class="brand-square" aria-hidden="true">ASD</span><div><div class="brand-title">ASD</div><div class="brand-subtitle">Assignment Similarity Detector</div></div></div>
-<span class="eyebrow">A LOCAL REVIEW WORKSPACE</span><h1 id="welcome-title">Welcome to a clearer review.</h1>
+<span class="eyebrow">{workspace_kicker}</span><h1 id="welcome-title">Welcome to a clearer review.</h1>
 <p class="welcome-copy">Find shared passages across assignment submissions, compare them side by side, and keep the final judgment in human hands.</p>
 <div class="welcome-actions"><a class="action-primary" href="/scan">Open the scanner <span aria-hidden="true">→</span></a><form method="post" action="/scan"><input type="hidden" name="mode" value="demo"><input type="hidden" name="minimum" value="{MIN_WORDS_DEFAULT}"><button class="action-secondary" type="submit">Run sample demo <span aria-hidden="true">↗</span></button></form></div>
-<div class="welcome-notes"><span class="note"><i class="note-dot" aria-hidden="true"></i> Files stay on this computer</span><span class="note"><i class="note-dot" aria-hidden="true"></i> No external upload</span></div>
+<div class="welcome-notes">{access_notes}</div>
 <p class="human-note"><strong>Human review matters.</strong> Similarity scores point to passages worth a closer look; they are not proof of copying or misconduct.</p>
 </div></section>
 <aside class="how-side" id="how-it-works" aria-labelledby="how-title"><section class="how-card">
 <span class="card-kicker">HOW IT WORKS</span><h2 id="how-title">From folder to focused review</h2><p class="card-copy">Three quick steps make a large set of submissions easier to review.</p>
-<ol class="steps"><li class="step-row"><span class="step-number">01</span><div><h3>Choose a folder</h3><p>Select a folder of supported text submissions. Files stay on this computer.</p></div></li><li class="step-row"><span class="step-number">02</span><div><h3>Compare and rank pairs</h3><p>The tool compares each eligible pair and lists the closest matches first.</p></div></li><li class="step-row"><span class="step-number">03</span><div><h3>Inspect the highlights</h3><p>Read shared passages side by side, then decide what deserves a closer look.</p></div></li></ol>
+<ol class="steps"><li class="step-row"><span class="step-number">01</span><div><h3>{'Run the sample demo' if HOSTED_DEMO else 'Choose a folder'}</h3><p>{folder_step_text}</p></div></li><li class="step-row"><span class="step-number">02</span><div><h3>Compare and rank pairs</h3><p>The tool compares each eligible pair and lists the closest matches first.</p></div></li><li class="step-row"><span class="step-number">03</span><div><h3>Inspect the highlights</h3><p>Read shared passages side by side, then decide what deserves a closer look.</p></div></li></ol>
 <div class="see-box"><h3>What you’ll see</h3><ul class="see-list"><li>Matching passages highlighted in context</li><li>Empty and very short files clearly set aside</li><li>A ranked list and downloadable pair summary</li></ul></div>
-<div class="local-note"><span class="local-mark" aria-hidden="true">i</span><span><strong>Local-only review.</strong> Student work is not uploaded. A similarity score is a signal to review, not proof of copying or misconduct.</span></div>
+<div class="local-note"><span class="local-mark" aria-hidden="true">i</span><span>{privacy_note}</span></div>
 </section></aside></main></body></html>"""
 
 
@@ -180,7 +205,27 @@ def render_page(folder_value: str = "", minimum_words: int = MIN_WORDS_DEFAULT,
           </div>
         </section>"""
 
-    formats = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+    if HOSTED_DEMO:
+        scan_panel = """
+        <section class="scan-panel" aria-label="Hosted demo information">
+          <div class="panel-heading"><div><span class="eyebrow">HOSTED PREVIEW</span><h2>Sample files only</h2></div><span class="step">DEMO MODE</span></div>
+          <p class="hosted-copy"><strong>This public preview runs only with fictional demo files bundled with the project.</strong> It does not accept real submissions.</p>
+          <p class="format-note">To review your own assignment files, run the local version. A hosted website cannot read folders on your laptop.</p>
+        </section>"""
+        sample_description = (
+            "Run the included fictional examples. No real submissions are accepted by this hosted demo."
+        )
+    else:
+        scan_panel = f"""
+        <form class="scan-panel" method="post" action="/scan" onsubmit="const b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='Scanning…';">
+        <div class="panel-heading"><div><span class="eyebrow">YOUR SUBMISSIONS</span><h2>Choose a folder to scan</h2></div><span class="step">01 / SCAN</span></div>
+        <label for="folder">Folder location</label><div class="path-wrap"><input id="folder" name="folder" type="text" value="{safe_folder}" placeholder="Example: C:\\School\\History essays" autocomplete="off" required><button class="primary" type="submit">Scan folder <span aria-hidden="true">→</span></button></div>
+        <div class="form-foot"><span>Files stay on this computer and are never uploaded.</span><label class="min-words" for="minimum">Minimum words <input id="minimum" name="minimum" type="number" min="1" max="100000" value="{minimum_words}"></label></div>
+        <p class="format-note">Looks for {escape(formats)} files directly inside this folder.</p></form>"""
+        sample_description = (
+            "See a complete scan with fictional student work, a clear match, and short-file handling."
+        )
+
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f2f4fa"><title>ASD · Assignment Similarity Detector</title>
@@ -199,7 +244,7 @@ label{{display:block;margin-bottom:8px;font-size:13px;font-weight:700}}.path-wra
 input:focus{{border-color:var(--teal);box-shadow:0 0 0 3px #146b6522}}input::placeholder{{color:#95a09b}}button{{font:700 13px var(--sans);cursor:pointer;transition:background .16s,transform .16s,border-color .16s}}button:focus-visible,a:focus-visible{{outline:3px solid #d09d2e;outline-offset:3px}}
 .primary{{flex:none;border:0;border-radius:6px;background:var(--teal);color:#fff;padding:0 18px;min-height:44px}}.primary:hover{{background:var(--teal-dark);transform:translateY(-1px)}}.form-foot{{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-top:13px;color:var(--muted);font-size:12px}}.min-words{{display:flex;align-items:center;gap:8px;white-space:nowrap}}.min-words input{{width:66px;padding:7px 9px}}
 .demo-panel{{position:relative;overflow:hidden;background:#e7eaff;display:flex;flex-direction:column;justify-content:space-between}}.demo-panel:after{{content:'A';position:absolute;right:15px;top:-42px;color:#d9defa;font:200px/.9 var(--serif);pointer-events:none}}.demo-panel>*{{position:relative;z-index:1}}.demo-icon{{width:36px;height:36px;display:grid;place-items:center;border:1px solid #bdc8f4;border-radius:50%;color:var(--teal);font:20px var(--serif)}}.demo-panel h2{{margin:23px 0 8px;font:500 23px/1.15 var(--serif)}}.demo-panel p{{margin:0 0 22px;color:#505c7a;font-size:13px}}.secondary{{width:100%;min-height:43px;border:1px solid #9aa8eb;border-radius:6px;background:transparent;color:var(--teal-dark)}}.secondary:hover{{background:#d9dfff}}
-.format-note{{margin:14px 0 0;color:#738079;font-size:11px}}.alert{{margin:0 0 18px;border:1px solid #e4b8af;border-radius:6px;background:#fff4f1;color:var(--red);padding:12px 15px;font-size:13px}}
+.format-note{{margin:14px 0 0;color:#738079;font-size:11px}}.hosted-copy{{margin:0;padding:15px;border-radius:6px;background:#f2f7f5;color:#455d57;font-size:13px}}.alert{{margin:0 0 18px;border:1px solid #e4b8af;border-radius:6px;background:#fff4f1;color:var(--red);padding:12px 15px;font-size:13px}}
 .results{{margin-top:46px;scroll-margin-top:92px}}#evidence,#file-status{{scroll-margin-top:92px}}.results-top,.ranked-heading{{display:flex;justify-content:space-between;align-items:end;gap:20px}}.results-top h2{{margin:4px 0 0;font:500 32px var(--serif);letter-spacing:-.03em}}.scan-location{{margin:3px 0 0;color:var(--muted);font-size:13px}}.text-link{{color:var(--teal);font-size:13px;font-weight:700;text-decoration:none}}.text-link:hover{{text-decoration:underline}}
 .stats{{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);background:var(--surface);border-radius:8px;margin:22px 0 15px}}.stat{{padding:15px 20px;border-right:1px solid var(--line)}}.stat:last-child{{border:0}}.stat span{{display:block;color:var(--muted);font-size:12px}}.stat strong{{display:block;margin-top:2px;font:500 27px var(--serif)}}
 .review-note{{display:flex;gap:12px;align-items:flex-start;background:#fff8df;border:1px solid #eadba9;border-radius:7px;padding:13px 16px;color:#57513d}}.review-note p{{margin:0;font-size:13px}}.review-note strong{{color:#403a2a}}.note-icon{{flex:none;display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:var(--amber);font:700 13px var(--serif)}}
@@ -216,17 +261,13 @@ footer{{border-top:1px solid var(--line);padding:18px 0 25px;color:#768079;font-
 </style></head><body>
 <div class="scroll-meter" id="scroll-meter" aria-hidden="true"></div>
 <header class="topbar shell"><a class="brand" href="/" aria-label="ASD home"><span class="brand-mark" aria-hidden="true">ASD</span><span class="brand-name"><strong>ASD</strong><small>Assignment Similarity Detector</small></span></a>
-<div class="header-actions"><span class="local-tag"><i class="local-dot" aria-hidden="true"></i> Local only</span><a class="overview-link" href="/">Overview</a><form method="post" action="/scan"><input type="hidden" name="mode" value="demo"><input type="hidden" name="minimum" value="{MIN_WORDS_DEFAULT}"><button class="header-demo" type="submit">Demo sample</button></form></div></header>
+<div class="header-actions"><span class="local-tag"><i class="local-dot" aria-hidden="true"></i> {'Hosted demo' if HOSTED_DEMO else 'Local only'}</span><a class="overview-link" href="/">Overview</a><form method="post" action="/scan"><input type="hidden" name="mode" value="demo"><input type="hidden" name="minimum" value="{MIN_WORDS_DEFAULT}"><button class="header-demo" type="submit">Demo sample</button></form></div></header>
 <main class="shell"><section class="intro"><div><span class="eyebrow">SUBMISSION REVIEW WORKSPACE</span><h1>Compare submissions.<br>Review shared passages.</h1><p class="intro-copy">Find similar passages across student work, then review the evidence in context.</p></div>
 <p class="principle">“A similarity score points to a passage worth reviewing. A person decides what it means.”</p></section>
 {alert}
-<section class="workspace" aria-label="Start a submission scan"><form class="scan-panel" method="post" action="/scan" onsubmit="const b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='Scanning…';">
-<div class="panel-heading"><div><span class="eyebrow">YOUR SUBMISSIONS</span><h2>Choose a folder to scan</h2></div><span class="step">01 / SCAN</span></div>
-<label for="folder">Folder location</label><div class="path-wrap"><input id="folder" name="folder" type="text" value="{safe_folder}" placeholder="Example: C:\\School\\History essays" autocomplete="off" required><button class="primary" type="submit">Scan folder <span aria-hidden="true">→</span></button></div>
-<div class="form-foot"><span>Files stay on this computer and are never uploaded.</span><label class="min-words" for="minimum">Minimum words <input id="minimum" name="minimum" type="number" min="1" max="100000" value="{minimum_words}"></label></div>
-<p class="format-note">Looks for {escape(formats)} files directly inside this folder.</p></form>
+<section class="workspace" aria-label="Start a submission scan">{scan_panel}
 <form class="demo-panel" method="post" action="/scan" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Preparing demo…';">
-<div><span class="demo-icon" aria-hidden="true">✳</span><h2>Show me a sample</h2><p>See a complete scan with fictional student work, a clear match, and short-file handling.</p></div>
+<div><span class="demo-icon" aria-hidden="true">✳</span><h2>Show me a sample</h2><p>{sample_description}</p></div>
 <input type="hidden" name="mode" value="demo"><input type="hidden" name="minimum" value="{MIN_WORDS_DEFAULT}"><button class="secondary" type="submit">Run sample demo <span aria-hidden="true">→</span></button></form></section>
 {result_section}
 </main><footer><div class="shell"><span>ASD · Assignment Similarity Detector</span><span>Similarity is a signal for human review, not a verdict.</span></div></footer>
@@ -300,6 +341,9 @@ class DetectorHandler(BaseHTTPRequestHandler):
             minimum_words = int(fields.get("minimum", [str(MIN_WORDS_DEFAULT)])[0])
             if not 1 <= minimum_words <= 100000:
                 raise ValueError("Minimum word count must be between 1 and 100,000.")
+            if HOSTED_DEMO and mode != "demo":
+                self.send_html(render_page(error="The hosted preview only runs the fictional sample demo. Run the app locally to scan a folder."), 403)
+                return
             if mode == "demo":
                 folder = SAMPLE_FOLDER
                 folder_value = ""
@@ -326,12 +370,18 @@ class DetectorHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), DetectorHandler)
-    address = f"http://127.0.0.1:{server.server_port}/"
-    print("Assignment Similarity Detector is ready.")
-    print(f"Open this address in your browser: {address}")
-    print("Press Ctrl+C here to stop the app.")
-    Timer(0.7, lambda: webbrowser.open(address)).start()
+    host = "0.0.0.0" if HOSTED_DEMO else "127.0.0.1"
+    port = int(os.environ.get("PORT", "10000")) if HOSTED_DEMO else 0
+    server = ThreadingHTTPServer((host, port), DetectorHandler)
+    if HOSTED_DEMO:
+        print("Assignment Similarity Detector hosted sample demo is ready.")
+        print(f"Listening on port: {server.server_port}")
+    else:
+        address = f"http://127.0.0.1:{server.server_port}/"
+        print("Assignment Similarity Detector is ready.")
+        print(f"Open this address in your browser: {address}")
+        print("Press Ctrl+C here to stop the app.")
+        Timer(0.7, lambda: webbrowser.open(address)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

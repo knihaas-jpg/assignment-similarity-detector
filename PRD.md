@@ -4,7 +4,7 @@
 
 The Assignment Similarity Detector is a local tool for teachers who need to review many student submissions. It reads files from a folder, compares submission pairs, ranks them by similarity, and produces a report that highlights shared passages. It helps a teacher decide what needs a closer look; a similarity score is not a finding of misconduct.
 
-**Current project status:** The command-line tool and a local browser interface are implemented. The interface includes a two-column overview, one-click fictional sample demo, folder scans, and ranked-pair CSV export. This PRD records the assignment brief shown in the supplied screenshot and expands it into product goals, scope, and acceptance criteria. The README is the run guide.
+**Current project status:** The command-line tool and local browser interface are implemented. A hosted mentor preview is also being prepared; it runs only the bundled fictional sample files and does not accept real submissions or arbitrary folder paths. The interface includes a two-column overview, one-click sample demo, local folder scans, and ranked-pair CSV export. This PRD records the assignment brief shown in the supplied screenshot and expands it into product goals, scope, and acceptance criteria. The README is the run guide.
 
 ## 2. Problem
 
@@ -88,6 +88,8 @@ The first version compares normalized word sequences using a transparent sequenc
 
 - Process submissions locally by default.
 - Do not send student work to an external service.
+- Keep the hosted public preview restricted to the fictional sample files included with the project.
+- Reject hosted requests to scan arbitrary server folders; do not add a real submission upload path to the public demo.
 - Avoid collecting student names or other personal information beyond file names supplied by the teacher.
 - Recommend using the tool only with appropriate school permission and handling reports as student work.
 - Treat the report as sensitive educational information.
@@ -98,6 +100,7 @@ The first version compares normalized word sequences using a transparent sequenc
 - A teacher can scan a selected folder without sending files to an external service.
 - A teacher can download a CSV summary of ranked pairs.
 - A teacher can read the overview and start scans or the sample demo directly.
+- A mentor can open the hosted preview and run the fictional sample without uploading real student work.
 - The similarity percentage is visible below each pair's evidence.
 - Every eligible pair appears exactly once in the ranked report.
 - Empty and short files are clearly excluded and explained.
@@ -106,8 +109,8 @@ The first version compares normalized word sequences using a transparent sequenc
 
 ## 12. Assumptions and open decisions
 
-- The initial version is a local Python tool with both a command-line mode and a localhost browser interface.
+- Real folder scanning is available in the local Python tool and command-line mode. The optional hosted browser preview is demo-only and uses the bundled fictional samples.
 - The initial version supports text-like files, not Word or scanned PDF files.
 - The default minimum length is 30 words; teachers may change it.
 - Scores are heuristic and should not be treated as calibrated probabilities.
-- The browser interface is a local demo and review surface; it does not expose the app to the network.
+- Local mode binds only to localhost. Hosted demo mode binds to the web host's assigned port and accepts only the fictional sample scan.
