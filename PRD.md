@@ -4,7 +4,7 @@
 
 The Assignment Similarity Detector is a local tool for teachers who need to review many student submissions. It reads files from a folder, compares submission pairs, ranks them by similarity, and produces a report that highlights shared passages. It helps a teacher decide what needs a closer look; a similarity score is not a finding of misconduct.
 
-**Current project status:** The command-line tool and local browser interface are implemented. A hosted mentor preview is also being prepared; it runs only the bundled fictional sample files and does not accept real submissions or arbitrary folder paths. The interface includes a two-column overview, one-click sample demo, local folder scans, and ranked-pair CSV export. This PRD records the assignment brief shown in the supplied screenshot and expands it into product goals, scope, and acceptance criteria. The README is the run guide.
+**Current project status:** The command-line tool and local browser interface are implemented. Hosted mode includes a browser-side local-file scan, plus a server-side fictional sample demo. Selected file contents are processed in browser memory and are not sent to the server. The interface also includes a two-column overview, local path scans, and ranked-pair CSV export. This PRD records the assignment brief shown in the supplied screenshot and expands it into product goals, scope, and acceptance criteria. The README is the run guide.
 
 ## 2. Problem
 
@@ -53,6 +53,7 @@ When a class has many submissions, manually comparing every pair takes too long.
 - Compare all eligible file pairs, assign a percentage score, and rank highest first.
 - Produce an HTML report showing file names, scores, matching text, and file status.
 - Let a teacher download the ranked pair summary as a CSV file.
+- In hosted mode, allow a presenter to select a folder or multiple supported text files and compare them entirely in browser memory. Do not submit file content by form, request, or network call.
 - Provide a split-screen overview with a softly blended ASD brand panel on the left and a How it works / What you'll see card on the right. Include clear actions to open the scanner and run the sample demo.
 - Display each pair's score below its highlighted passages and support predictable, responsive page scrolling.
 - Escape file content before inserting it into HTML.
@@ -88,8 +89,8 @@ The first version compares normalized word sequences using a transparent sequenc
 
 - Process submissions locally by default.
 - Do not send student work to an external service.
-- Keep the hosted public preview restricted to the fictional sample files included with the project.
-- Reject hosted requests to scan arbitrary server folders; do not add a real submission upload path to the public demo.
+- Restrict server-side scans in the hosted public preview to fictional sample files included with the project.
+- Reject hosted requests to scan arbitrary server folders. A browser-side file picker may compare selected files in the browser, without sending file contents to the server.
 - Avoid collecting student names or other personal information beyond file names supplied by the teacher.
 - Recommend using the tool only with appropriate school permission and handling reports as student work.
 - Treat the report as sensitive educational information.
@@ -101,6 +102,7 @@ The first version compares normalized word sequences using a transparent sequenc
 - A teacher can download a CSV summary of ranked pairs.
 - A teacher can read the overview and start scans or the sample demo directly.
 - A mentor can open the hosted preview and run the fictional sample without uploading real student work.
+- A presenter can use the hosted browser picker and verify that selected file contents are not included in any request to the server.
 - The similarity percentage is visible below each pair's evidence.
 - Every eligible pair appears exactly once in the ranked report.
 - Empty and short files are clearly excluded and explained.
@@ -109,7 +111,8 @@ The first version compares normalized word sequences using a transparent sequenc
 
 ## 12. Assumptions and open decisions
 
-- Real folder scanning is available in the local Python tool and command-line mode. The optional hosted browser preview is demo-only and uses the bundled fictional samples.
+- The local Python tool supports folder paths. Hosted mode's server accepts only the bundled fictional sample scan; its browser UI can compare files selected by the presenter without uploading them.
+- Browser-side scoring follows the Python sequence-matching approach; Unicode tokenization and case normalization may differ slightly for unusual text.
 - The initial version supports text-like files, not Word or scanned PDF files.
 - The default minimum length is 30 words; teachers may change it.
 - Scores are heuristic and should not be treated as calibrated probabilities.

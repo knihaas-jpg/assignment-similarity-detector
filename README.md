@@ -19,13 +19,13 @@ Start the local web interface:
 python web_app.py
 ```
 
-It opens the ASD overview page in your browser. From there, choose **Open the scanner** to enter a folder or **Run sample demo** to see fictional submissions, a ranked match, and how short and empty files are handled. You can return to the overview with its navigation link. Press `Ctrl+C` in PowerShell to stop the app. The web interface uses only Python's built-in libraries and listens on your computer only.
+It opens the ASD overview page in your browser. From there, choose **Open the scanner** to scan a folder or **Run sample demo** to see fictional submissions, a ranked match, and how short and empty files are handled. You can return to the overview with its navigation link. Press `Ctrl+C` in PowerShell to stop the app. The web interface uses only Python's built-in libraries and listens on your computer only.
 
 The overview explains the scan workflow and what the results include. Ranked pairs can be downloaded as CSV after a scan.
 
 ## Hosted mentor demo
 
-The `render.yaml` file defines a public Render demo. Hosted mode uses only the fictional files bundled in `sample_submissions/`; it does not accept real submissions or scan a folder on the server. To check your own files, run the local version on a trusted computer.
+The `render.yaml` file defines a public Render demo. The hosted server scans only the fictional files bundled in `sample_submissions/` and does not accept uploaded files or scan arbitrary server folders. Its scanner offers a browser-side folder picker (or a multiple-file picker in browsers without folder-picker support). Selected text files are read and compared in browser memory; their contents are not placed in a request or sent to the website. Keep the hosted page open while reviewing those results. For path-based scans, use the local version.
 
 The free Render service can sleep after 15 minutes without visits. Its first visit after sleeping may take about a minute to load.
 
@@ -57,12 +57,12 @@ The score is a rough signal. Shared assignment templates, common phrases, quotat
 
 ## Privacy
 
-The local version reads the selected folder on your computer and does not upload submission content. The public hosted demo uses only fictional samples and rejects requests to scan other folders. Do not add real student work to the public repository or publish generated reports.
+The local version reads the selected folder on your computer and does not upload submission content. In hosted mode, the browser picker reads selected text files into browser memory and performs the comparisons there; file contents are not included in any request. The hosted server itself scans only bundled fictional samples and rejects requests for arbitrary server paths. Do not add real student work to the public repository or publish generated reports.
 
 ## Project files
 
 - `similarity_detector.py` — command-line tool
-- `web_app.py` — local folder scanner and sample-only hosted demo
+- `web_app.py` — local folder scanner, hosted browser-side scanner, and sample demo
 - `sample_submissions/` — fictional files used by the one-click demo
 - `PRD.md` — product requirements and scope
 - `CODE_GUIDE.md` — beginner-friendly explanation of how the project works

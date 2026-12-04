@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import csv
 import io
+import json
 import os
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +26,230 @@ HOSTED_DEMO = os.environ.get("ASD_HOSTED_DEMO", "").strip().lower() in {"1", "tr
 MIN_WORDS_DEFAULT = 30
 MAX_SAVED_SCANS = 5
 SCAN_RESULTS: OrderedDict[str, dict] = OrderedDict()
+
+
+BROWSER_SCAN_SCRIPT = r"""
+(() => {
+  const extensions = new Set(__SUPPORTED_EXTENSIONS__);
+  const picker = document.getElementById('browser-files');
+  const folderButton = document.getElementById('browser-choose-folder');
+  const button = document.getElementById('browser-scan-button');
+  const status = document.getElementById('browser-scan-status');
+  const results = document.getElementById('browser-results');
+  const minimumInput = document.getElementById('browser-minimum');
+  const csvLink = document.getElementById('browser-csv');
+  let csvUrl = '';
+  let selectedFiles = [];
+  let selectedFolderName = '';
+
+  function html(value) {
+    return String(value).replace(/[&<>\"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+    })[ch]);
+  }
+  function tokens(text) {
+    const found = [];
+    const pattern = /[\p{L}\p{N}_]+(?:'[\p{L}\p{N}_]+)*/gu;
+    for (const match of text.matchAll(pattern)) {
+      found.push({word: match[0].toLowerCase(), start: match.index, end: match.index + match[0].length});
+    }
+    return found;
+  }
+  function longestMatch(a, b, alo, ahi, blo, bhi, bPositions) {
+    let bestI = alo, bestJ = blo, bestSize = 0;
+    let previous = new Map();
+    for (let i = alo; i < ahi; i += 1) {
+      const current = new Map();
+      for (const j of (bPositions.get(a[i]) || [])) {
+        if (j < blo) continue;
+        if (j >= bhi) break;
+        const size = (previous.get(j - 1) || 0) + 1;
+        current.set(j, size);
+        if (size > bestSize) { bestI = i - size + 1; bestJ = j - size + 1; bestSize = size; }
+      }
+      previous = current;
+    }
+    while (bestI > alo && bestJ > blo && a[bestI - 1] === b[bestJ - 1]) { bestI -= 1; bestJ -= 1; bestSize += 1; }
+    while (bestI + bestSize < ahi && bestJ + bestSize < bhi && a[bestI + bestSize] === b[bestJ + bestSize]) bestSize += 1;
+    return [bestI, bestJ, bestSize];
+  }
+  function matchingBlocks(a, b) {
+    const positions = new Map();
+    b.forEach((word, index) => {
+      if (!positions.has(word)) positions.set(word, []);
+      positions.get(word).push(index);
+    });
+    const queue = [[0, a.length, 0, b.length]];
+    const blocks = [];
+    while (queue.length) {
+      const [alo, ahi, blo, bhi] = queue.pop();
+      const [i, j, size] = longestMatch(a, b, alo, ahi, blo, bhi, positions);
+      if (!size) continue;
+      if (alo < i && blo < j) queue.push([alo, i, blo, j]);
+      if (i + size < ahi && j + size < bhi) queue.push([i + size, ahi, j + size, bhi]);
+      blocks.push([i, j, size]);
+    }
+    blocks.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    const merged = [];
+    for (const block of blocks) {
+      const last = merged[merged.length - 1];
+      if (last && last[0] + last[2] === block[0] && last[1] + last[2] === block[1]) last[2] += block[2];
+      else merged.push(block.slice());
+    }
+    return merged;
+  }
+  function highlighted(text, wordTokens, spans) {
+    const useful = spans.filter(span => span[1] > span[0]).sort((a, b) => a[0] - b[0]);
+    let cursor = 0;
+    let result = '';
+    for (const [start, end] of useful) {
+      if (start < cursor) continue;
+      result += html(text.slice(cursor, start)) + '<mark>' + html(text.slice(start, end)) + '</mark>';
+      cursor = end;
+    }
+    return result + html(text.slice(cursor));
+  }
+  function compare(left, right, minimum) {
+    if (Math.min(left.tokens.length, right.tokens.length) < minimum) return null;
+    const a = left.tokens.map(token => token.word);
+    const b = right.tokens.map(token => token.word);
+    const blocks = matchingBlocks(a, b);
+    const matched = blocks.reduce((sum, block) => sum + block[2], 0);
+    const score = (2 * matched / (a.length + b.length)) * 100;
+    const leftSpans = [], rightSpans = [];
+    for (const [i, j, size] of blocks) {
+      if (size < 3) continue;
+      leftSpans.push([left.tokens[i].start, left.tokens[i + size - 1].end]);
+      rightSpans.push([right.tokens[j].start, right.tokens[j + size - 1].end]);
+    }
+    return {score, leftHtml: highlighted(left.text, left.tokens, leftSpans), rightHtml: highlighted(right.text, right.tokens, rightSpans)};
+  }
+  function compareNames(a, b) {
+    const left = a.toLowerCase(), right = b.toLowerCase();
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+  function statusPanel(title, rows) {
+    if (!rows.length) return '';
+    return `<section class="status-block"><h3>${html(title)}</h3><ul>${rows.map(row => `<li><strong>${html(row[0])}</strong><span>${html(row[1])}</span></li>`).join('')}</ul></section>`;
+  }
+  function safeCsv(value) {
+    let text = String(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+  function prepareCsv(pairs) {
+    const rows = [['Rank', 'Submission A', 'Submission B', 'Similarity (%)']];
+    pairs.forEach((pair, index) => rows.push([index + 1, safeCsv(pair.left.name), safeCsv(pair.right.name), pair.score.toFixed(1)]));
+    const content = '\uFEFF' + rows.map(row => row.map(cell => typeof cell === 'number' ? cell : String(cell)).join(',')).join('\r\n');
+    if (csvUrl) URL.revokeObjectURL(csvUrl);
+    csvUrl = URL.createObjectURL(new Blob([content], {type: 'text/csv;charset=utf-8'}));
+    csvLink.href = csvUrl;
+    csvLink.hidden = pairs.length === 0;
+  }
+  function render(data, pairs, minimum, folderName) {
+    const shortRows = data.submissions.filter(item => item.words < minimum).map(item => [item.name, `${item.words} words · minimum is ${minimum}`]);
+    const total = data.submissions.length + data.empty.length + data.skipped.length;
+    const pairCards = pairs.map((pair, index) => `<article class="pair-card"><div class="pair-heading"><span class="rank">PAIR ${String(index + 1).padStart(2, '0')}</span><span class="pair-files">${html(pair.left.name)} ↔ ${html(pair.right.name)}</span></div><div class="evidence-grid"><section class="evidence"><h4>${html(pair.left.name)}</h4><pre>${pair.leftHtml}</pre></section><section class="evidence"><h4>${html(pair.right.name)}</h4><pre>${pair.rightHtml}</pre></section></div><div class="score-row"><span>Similarity score</span><strong>${pair.score.toFixed(1)}<small>%</small></strong></div></article>`).join('');
+    const content = pairCards || '<div class="empty-state"><span class="empty-mark">—</span><h3>No eligible pairs yet</h3><p>Select at least two readable submissions with enough words, or lower the minimum word count.</p></div>';
+    results.innerHTML = `<section class="results" id="browser-results-panel" aria-live="polite"><div class="results-top"><div><span class="eyebrow">BROWSER SCAN COMPLETE</span><h2>Review results</h2><p class="scan-location">${html(folderName)}</p></div><a class="text-link" href="/scan">Start another scan <span aria-hidden="true">↗</span></a></div><div class="stats" aria-label="Scan summary"><div class="stat"><span>Files found</span><strong>${total}</strong></div><div class="stat"><span>Ranked pairs</span><strong>${pairs.length}</strong></div><div class="stat"><span>Need attention</span><strong>${data.empty.length + shortRows.length + data.skipped.length}</strong></div></div><div class="review-note"><span class="note-icon" aria-hidden="true">i</span><p><strong>Use this as a review aid.</strong> Similarity is not proof of copying. Review passages in context and make your own judgment.</p></div><div class="ranked-heading"><div><span class="eyebrow">EVIDENCE</span><h3>Most similar first</h3></div><span class="count-pill">${pairs.length} ${pairs.length === 1 ? 'pair' : 'pairs'}</span></div>${content}<div class="ranked-heading status-heading"><div><span class="eyebrow">FILE CHECK</span><h3>Submission status</h3></div></div><div class="status-grid">${statusPanel('Too short to compare', shortRows)}${statusPanel('Empty files', data.empty)}${statusPanel('Could not read', data.skipped)}</div></section>`;
+    prepareCsv(pairs);
+    results.hidden = false;
+    results.scrollIntoView({behavior: 'auto', block: 'start'});
+  }
+  function setSelection(files, folderName = '') {
+    selectedFiles = files;
+    selectedFolderName = folderName;
+    const chosen = selectedFiles;
+    button.disabled = chosen.length === 0;
+    status.textContent = chosen.length ? `${chosen.length} file(s) selected. Their contents stay in this browser.` : 'Choose a folder or files to begin.';
+    results.hidden = true;
+    results.replaceChildren();
+    if (csvUrl) URL.revokeObjectURL(csvUrl);
+    csvUrl = '';
+    csvLink.hidden = true;
+  }
+  picker.addEventListener('change', () => {
+    setSelection(Array.from(picker.files || []), (picker.files?.[0]?.webkitRelativePath || '').split('/')[0] || '');
+  });
+  folderButton.addEventListener('click', async () => {
+    if (!('showDirectoryPicker' in window)) { picker.click(); return; }
+    try {
+      const directory = await window.showDirectoryPicker({mode: 'read'});
+      const files = [];
+      for await (const [name, handle] of directory.entries()) {
+        if (handle.kind === 'file') files.push(await handle.getFile());
+      }
+      picker.value = '';
+      setSelection(files, directory.name);
+    } catch (error) {
+      if (error.name !== 'AbortError') status.textContent = 'This browser could not open that folder. Use the file picker instead.';
+    }
+  });
+  button.addEventListener('click', async () => {
+    const chosen = selectedFiles;
+    const minimum = Number.parseInt(minimumInput.value, 10);
+    if (!chosen.length) { status.textContent = 'Choose a folder or files first.'; return; }
+    if (!Number.isInteger(minimum) || minimum < 1 || minimum > 100000) { status.textContent = 'Minimum word count must be between 1 and 100,000.'; return; }
+    const selected = chosen.filter(file => {
+      const relative = file.webkitRelativePath || file.name;
+      return relative.split('/').length <= 2 && extensions.has('.' + file.name.split('.').pop().toLowerCase());
+    }).sort((a, b) => compareNames(a.name, b.name));
+    const nestedCount = chosen.filter(file => (file.webkitRelativePath || file.name).split('/').length > 2).length;
+    const data = {submissions: [], empty: [], skipped: []};
+    button.disabled = true;
+    button.textContent = 'Reading files…';
+    results.hidden = true;
+    document.querySelectorAll('section.results').forEach(section => { section.hidden = true; });
+    status.textContent = `Reading ${selected.length} supported file(s) in this browser…`;
+    try {
+      for (let index = 0; index < selected.length; index += 1) {
+        const file = selected[index];
+        try {
+          const text = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer());
+          if (!text.trim()) data.empty.push([file.name, 'Empty file']);
+          else {
+            const fileTokens = tokens(text);
+            data.submissions.push({name: file.name, text, tokens: fileTokens, words: fileTokens.length});
+          }
+        } catch (error) {
+          data.skipped.push([file.name, 'Could not read as UTF-8 text']);
+        }
+        if (index % 12 === 11) {
+          status.textContent = `Read ${index + 1} of ${selected.length} files in this browser…`;
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+      }
+      if (!selected.length) {
+        status.textContent = 'No supported files found. Choose a folder with supported text files.';
+        return;
+      }
+      const pairs = [];
+      const totalPairs = data.submissions.length * (data.submissions.length - 1) / 2;
+      let checked = 0;
+      for (let i = 0; i < data.submissions.length; i += 1) {
+        for (let j = i + 1; j < data.submissions.length; j += 1) {
+          const match = compare(data.submissions[i], data.submissions[j], minimum);
+          if (match) pairs.push({left: data.submissions[i], right: data.submissions[j], score: match.score, leftHtml: match.leftHtml, rightHtml: match.rightHtml});
+          checked += 1;
+          if (checked % 20 === 0) {
+            status.textContent = `Compared ${checked} of ${totalPairs} pairs in this browser…`;
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+        }
+      }
+      pairs.sort((a, b) => b.score - a.score || compareNames(a.left.name, b.left.name) || compareNames(a.right.name, b.right.name));
+      const folderName = selectedFolderName || (selected[0].webkitRelativePath || '').split('/')[0] || `${selected.length} selected file(s)`;
+      render(data, pairs, minimum, folderName + (nestedCount ? ` · nested files skipped: ${nestedCount}` : ''));
+      status.textContent = `Finished comparing ${data.submissions.length} readable submission(s). File text remained in this browser.`;
+    } catch (error) {
+      status.textContent = 'The browser could not complete this scan. Try fewer or smaller text files.';
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Compare selected files';
+    }
+  });
+})();
+"""
 
 
 def run_scan(folder: Path, minimum_words: int) -> dict:
@@ -80,16 +305,16 @@ def ranked_pairs_csv(data: dict) -> bytes:
 
 def render_overview() -> str:
     if HOSTED_DEMO:
-        workspace_kicker = "ONLINE SAMPLE DEMO"
+        workspace_kicker = "BROWSER-LOCAL REVIEW"
         access_notes = (
-            '<span class="note"><i class="note-dot" aria-hidden="true"></i> Fictional samples only</span>'
-            '<span class="note"><i class="note-dot" aria-hidden="true"></i> No real submissions accepted</span>'
+            '<span class="note"><i class="note-dot" aria-hidden="true"></i> Selected files stay in your browser</span>'
+            '<span class="note"><i class="note-dot" aria-hidden="true"></i> No file upload</span>'
         )
         folder_step_text = (
-            "The online preview uses fictional files included with the app. It cannot read folders on your laptop."
+            "Choose a folder or files on your device. Their text is read in your browser and is not sent to the website."
         )
         privacy_note = (
-            "<strong>Hosted sample demo.</strong> It scans only fictional files and does not accept real submissions."
+            "<strong>Browser-only file reading.</strong> Selected file contents stay in browser memory; the hosted server receives only the fictional sample-demo requests. A score is not proof of copying."
         )
     else:
         workspace_kicker = "A LOCAL REVIEW WORKSPACE"
@@ -124,7 +349,7 @@ a:focus-visible,button:focus-visible{{outline:3px solid #e3a949;outline-offset:3
 </div></section>
 <aside class="how-side" id="how-it-works" aria-labelledby="how-title"><section class="how-card">
 <span class="card-kicker">HOW IT WORKS</span><h2 id="how-title">From folder to focused review</h2><p class="card-copy">Three quick steps make a large set of submissions easier to review.</p>
-<ol class="steps"><li class="step-row"><span class="step-number">01</span><div><h3>{'Run the sample demo' if HOSTED_DEMO else 'Choose a folder'}</h3><p>{folder_step_text}</p></div></li><li class="step-row"><span class="step-number">02</span><div><h3>Compare and rank pairs</h3><p>The tool compares each eligible pair and lists the closest matches first.</p></div></li><li class="step-row"><span class="step-number">03</span><div><h3>Inspect the highlights</h3><p>Read shared passages side by side, then decide what deserves a closer look.</p></div></li></ol>
+<ol class="steps"><li class="step-row"><span class="step-number">01</span><div><h3>{'Choose files in your browser' if HOSTED_DEMO else 'Choose a folder'}</h3><p>{folder_step_text}</p></div></li><li class="step-row"><span class="step-number">02</span><div><h3>Compare and rank pairs</h3><p>The tool compares each eligible pair and lists the closest matches first.</p></div></li><li class="step-row"><span class="step-number">03</span><div><h3>Inspect the highlights</h3><p>Read shared passages side by side, then decide what deserves a closer look.</p></div></li></ol>
 <div class="see-box"><h3>What you’ll see</h3><ul class="see-list"><li>Matching passages highlighted in context</li><li>Empty and very short files clearly set aside</li><li>A ranked list and downloadable pair summary</li></ul></div>
 <div class="local-note"><span class="local-mark" aria-hidden="true">i</span><span>{privacy_note}</span></div>
 </section></aside></main></body></html>"""
@@ -205,16 +430,28 @@ def render_page(folder_value: str = "", minimum_words: int = MIN_WORDS_DEFAULT,
         </section>"""
 
     formats = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+    browser_results_markup = ""
+    browser_script = ""
     if HOSTED_DEMO:
-        scan_panel = """
-        <section class="scan-panel" aria-label="Hosted demo information">
-          <div class="panel-heading"><div><span class="eyebrow">HOSTED PREVIEW</span><h2>Sample files only</h2></div><span class="step">DEMO MODE</span></div>
-          <p class="hosted-copy"><strong>This public preview runs only with fictional demo files bundled with the project.</strong> It does not accept real submissions.</p>
-          <p class="format-note">To review your own assignment files, run the local version. A hosted website cannot read folders on your laptop.</p>
+        scan_panel = f"""
+        <section class="scan-panel browser-scan-panel" aria-label="Scan files in this browser">
+          <div class="panel-heading"><div><span class="eyebrow">YOUR BROWSER</span><h2>Choose a folder to scan</h2></div><span class="step">PRIVATE BY DESIGN</span></div>
+          <p class="browser-local-note"><strong>Your files stay in this browser.</strong> Their contents are read on your device and are never sent to this website.</p>
+          <button class="primary folder-button" id="browser-choose-folder" type="button">Choose a folder <span aria-hidden="true">→</span></button>
+          <label for="browser-files">Or choose multiple files</label><input id="browser-files" type="file" multiple accept=".txt,.md,.py,.js,.ts,.java,.c,.cpp,.html,.css">
+          <div class="form-foot"><span>Supported text files only</span><label class="min-words" for="browser-minimum">Minimum words <input id="browser-minimum" type="number" min="1" max="100000" value="30"></label></div>
+          <button class="primary browser-scan-button" id="browser-scan-button" type="button" disabled>Compare selected files <span aria-hidden="true">→</span></button>
+          <p class="format-note">Looks for {escape(formats)} in the selected folder. Files inside subfolders are skipped.</p>
+          <p class="browser-status" id="browser-scan-status" role="status" aria-live="polite">Choose a folder or files to begin.</p>
+          <a class="export-button browser-csv" id="browser-csv" href="#" download="asd-ranked-pairs.csv" hidden>Download ranked pairs · CSV <span aria-hidden="true">↓</span></a>
         </section>"""
         sample_description = (
-            "Run the included fictional examples. No real submissions are accepted by this hosted demo."
+            "Run the bundled fictional examples through the hosted sample demo."
         )
+        browser_results_markup = '<div id="browser-results" hidden aria-live="polite"></div>'
+        browser_script = "<script>" + BROWSER_SCAN_SCRIPT.replace(
+            "__SUPPORTED_EXTENSIONS__", json.dumps(sorted(SUPPORTED_EXTENSIONS))
+        ) + "</script>"
     else:
         scan_panel = f"""
         <form class="scan-panel" method="post" action="/scan" onsubmit="const b=this.querySelector('button[type=submit]');b.disabled=true;b.textContent='Scanning…';">
@@ -240,11 +477,11 @@ h1,h2,h3,p{{margin-top:0}}h1{{max-width:630px;margin:12px 0 12px;font:500 clamp(
 .principle{{border-left:2px solid var(--amber);padding:4px 0 4px 18px;color:#45525b;font:italic 16px/1.5 var(--serif)}}
 .workspace{{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:stretch}}.scan-panel,.demo-panel{{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:25px 27px;box-shadow:0 7px 22px #26392c08}}
 .panel-heading{{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;margin-bottom:23px}}.panel-heading h2{{margin:3px 0 0;font:500 25px/1.2 var(--serif);letter-spacing:-.025em}}.step{{color:#829087;font-size:12px;font-weight:700;letter-spacing:.1em}}
-label{{display:block;margin-bottom:8px;font-size:13px;font-weight:700}}.path-wrap{{display:flex;gap:10px}}input[type=text],input[type=number]{{width:100%;min-width:0;border:1px solid #cbd4ce;border-radius:6px;background:#fff;padding:12px 14px;font:14px var(--sans);color:var(--ink);outline:none;transition:border .18s,box-shadow .18s}}
+label{{display:block;margin-bottom:8px;font-size:13px;font-weight:700}}.path-wrap{{display:flex;gap:10px}}input[type=text],input[type=number],input[type=file]{{width:100%;min-width:0;border:1px solid #cbd4ce;border-radius:6px;background:#fff;padding:12px 14px;font:14px var(--sans);color:var(--ink);outline:none;transition:border .18s,box-shadow .18s}}
 input:focus{{border-color:var(--teal);box-shadow:0 0 0 3px #146b6522}}input::placeholder{{color:#95a09b}}button{{font:700 13px var(--sans);cursor:pointer;transition:background .16s,transform .16s,border-color .16s}}button:focus-visible,a:focus-visible{{outline:3px solid #d09d2e;outline-offset:3px}}
 .primary{{flex:none;border:0;border-radius:6px;background:var(--teal);color:#fff;padding:0 18px;min-height:44px}}.primary:hover{{background:var(--teal-dark);transform:translateY(-1px)}}.form-foot{{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-top:13px;color:var(--muted);font-size:12px}}.min-words{{display:flex;align-items:center;gap:8px;white-space:nowrap}}.min-words input{{width:66px;padding:7px 9px}}
 .demo-panel{{position:relative;overflow:hidden;background:#e7eaff;display:flex;flex-direction:column;justify-content:space-between}}.demo-panel:after{{content:'A';position:absolute;right:15px;top:-42px;color:#d9defa;font:200px/.9 var(--serif);pointer-events:none}}.demo-panel>*{{position:relative;z-index:1}}.demo-icon{{width:36px;height:36px;display:grid;place-items:center;border:1px solid #bdc8f4;border-radius:50%;color:var(--teal);font:20px var(--serif)}}.demo-panel h2{{margin:23px 0 8px;font:500 23px/1.15 var(--serif)}}.demo-panel p{{margin:0 0 22px;color:#505c7a;font-size:13px}}.secondary{{width:100%;min-height:43px;border:1px solid #9aa8eb;border-radius:6px;background:transparent;color:var(--teal-dark)}}.secondary:hover{{background:#d9dfff}}
-.format-note{{margin:14px 0 0;color:#738079;font-size:11px}}.hosted-copy{{margin:0;padding:15px;border-radius:6px;background:#f2f7f5;color:#455d57;font-size:13px}}.alert{{margin:0 0 18px;border:1px solid #e4b8af;border-radius:6px;background:#fff4f1;color:var(--red);padding:12px 15px;font-size:13px}}
+.format-note{{margin:14px 0 0;color:#738079;font-size:11px}}.browser-local-note{{margin:0 0 15px;padding:12px 14px;border-left:3px solid var(--teal);border-radius:4px;background:#eaf5ef;color:#3d5e4f;font-size:12px}}.folder-button{{min-height:42px;margin-bottom:17px;padding:0 15px}}.browser-scan-panel label{{margin-top:6px}}.browser-scan-button{{margin-top:15px}}.browser-scan-button:disabled{{background:#a8b8d7;cursor:not-allowed;transform:none}}.browser-status{{min-height:21px;margin:10px 0 0;color:#52647b;font-size:12px}}.browser-csv{{margin-top:10px}}.browser-scan-panel input[type=file]{{padding:9px 10px;font-size:12px}}.alert{{margin:0 0 18px;border:1px solid #e4b8af;border-radius:6px;background:#fff4f1;color:var(--red);padding:12px 15px;font-size:13px}}
 .results{{margin-top:46px;scroll-margin-top:92px}}#evidence,#file-status{{scroll-margin-top:92px}}.results-top,.ranked-heading{{display:flex;justify-content:space-between;align-items:end;gap:20px}}.results-top h2{{margin:4px 0 0;font:500 32px var(--serif);letter-spacing:-.03em}}.scan-location{{margin:3px 0 0;color:var(--muted);font-size:13px}}.text-link{{color:var(--teal);font-size:13px;font-weight:700;text-decoration:none}}.text-link:hover{{text-decoration:underline}}
 .stats{{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);background:var(--surface);border-radius:8px;margin:22px 0 15px}}.stat{{padding:15px 20px;border-right:1px solid var(--line)}}.stat:last-child{{border:0}}.stat span{{display:block;color:var(--muted);font-size:12px}}.stat strong{{display:block;margin-top:2px;font:500 27px var(--serif)}}
 .review-note{{display:flex;gap:12px;align-items:flex-start;background:#fff8df;border:1px solid #eadba9;border-radius:7px;padding:13px 16px;color:#57513d}}.review-note p{{margin:0;font-size:13px}}.review-note strong{{color:#403a2a}}.note-icon{{flex:none;display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:var(--amber);font:700 13px var(--serif)}}
@@ -269,6 +506,7 @@ footer{{border-top:1px solid var(--line);padding:18px 0 25px;color:#768079;font-
 <form class="demo-panel" method="post" action="/scan" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Preparing demo…';">
 <div><span class="demo-icon" aria-hidden="true">✳</span><h2>Show me a sample</h2><p>{sample_description}</p></div>
 <input type="hidden" name="mode" value="demo"><input type="hidden" name="minimum" value="{MIN_WORDS_DEFAULT}"><button class="secondary" type="submit">Run sample demo <span aria-hidden="true">→</span></button></form></section>
+{browser_results_markup}
 {result_section}
 </main><footer><div class="shell"><span>ASD · Assignment Similarity Detector</span><span>Similarity is a signal for human review, not a verdict.</span></div></footer>
 <button class="to-top" id="to-top" type="button" aria-label="Back to top" title="Back to top" onclick="window.scrollTo({{top:0,behavior:'auto'}})">↑</button>
@@ -278,6 +516,7 @@ function updateScroll(){{const max=document.documentElement.scrollHeight-window.
 window.addEventListener('scroll',updateScroll,{{passive:true}});window.addEventListener('resize',updateScroll);updateScroll();
 if(document.getElementById('results')){{document.getElementById('results').scrollIntoView({{behavior:'auto',block:'start'}})}}
 </script>
+{browser_script}
 </body></html>"""
 
 
@@ -342,7 +581,7 @@ class DetectorHandler(BaseHTTPRequestHandler):
             if not 1 <= minimum_words <= 100000:
                 raise ValueError("Minimum word count must be between 1 and 100,000.")
             if HOSTED_DEMO and mode != "demo":
-                self.send_html(render_page(error="The hosted preview only runs the fictional sample demo. Run the app locally to scan a folder."), 403)
+                self.send_html(render_page(error="The hosted server does not accept folder paths or file uploads. Use the browser-side folder or file picker, or run the app locally for path-based scans."), 403)
                 return
             if mode == "demo":
                 folder = SAMPLE_FOLDER
